@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SYNAPSE — Interactive Neuron Atlas</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=Syne+Mono&family=EB+Garamond:ital,wght@0,400;1,400&display=swap');
+
+:root {
+  --bg: #010308;
+  --soma-c: #00ffcc;
+  --dendrite-c: #00e5ff;
+  --axon-c: #7c3aed;
+  --myelin-c: #a78bfa;
+  --terminal-c: #f472b6;
+  --synapse-c: #fbbf24;
+  --impulse-c: #ffffff;
+  --node-c: #c4b5fd;
+  --bg-glow: rgba(0,255,180,0.04);
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  background: var(--bg);
+  width:100vw; height:100vh;
+  overflow:hidden;
+  font-family:'Syne', sans-serif;
+  color:#e0f2fe;
+  cursor:crosshair;
+}
+
+/* Deep ocean background */
+body::before {
+  content:'';
+  position:fixed; inset:0; z-index:0;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 60%, rgba(0,60,120,0.18) 0%, transparent 70%),
+    radial-gradient(ellipse 50% 40% at 20% 30%, rgba(0,180,140,0.07) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 50% at 80% 70%, rgba(80,0,180,0.08) 0%, transparent 60%);
+  pointer-events:none;
+}
+
+/* ── CANVAS LAYERS ── */
+#bg-canvas { position:fixed; inset:0; z-index:0; pointer-events:none; }
+#neuron-canvas { position:fixed; inset:0; z-index:1; }
+#particle-canvas { position:fixed; inset:0; z-index:2; pointer-events:none; }
+
+/* ── HUD ── */
+#hud {
+  position:fixed; top:0; left:0; right:0; z-index:50;
+  display:flex; align-items:flex-start; justify-content:space-between;
+  padding:24px 40px;
+  background:linear-gradient(to bottom, rgba(1,3,8,0.9) 0%, transparent 100%);
+  pointer-events:none;
+}
+.hud-brand {
+  font-size:28px; font-weight:800; letter-spacing:0.35em;
+  text-transform:uppercase;
+  background:linear-gradient(135deg, #00ffcc, #00e5ff, #7c3aed);
+  -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+  background-clip:text;
+  filter:drop-shadow(0 0 20px rgba(0,255,200,0.5));
+}
+.hud-sub {
+  font-family:'Syne Mono', monospace; font-size:10px;
+  letter-spacing:0.3em; color:rgba(0,255,200,0.35);
+  margin-top:5px; text-transform:uppercase;
+}
+.hud-metrics {
+  display:flex; gap:30px; align-items:flex-start;
+}
+.metric {
+  text-align:center;
+  font-family:'Syne Mono', monospace;
+}
+.metric-val {
+  font-size:22px; font-weight:600; line-height:1;
+  text-shadow:0 0 15px currentColor;
+}
+.metric-key {
+  font-size:8px; letter-spacing:0.2em;
+  color:rgba(180,200,255,0.4); margin-top:4px;
+  text-transform:uppercase;
+}
+.metric.firing .metric-val { color:#00ffcc; }
+.metric.speed .metric-val { color:#f472b6; }
+.metric.network .metric-val { color:#7c3aed; text-shadow:0 0 15px #7c3aed; }
+
+/* ── PART LEGEND ── */
+#legend {
+  position:fixed; left:24px; top:50%;
+  transform:translateY(-50%);
+  z-index:50; display:flex; flex-direction:column; gap:7px;
+}
+.leg-item {
+  display:flex; align-items:center; gap:10px;
+  cursor:pointer;
+  padding:9px 14px; border-radius:8px;
+  border:1px solid rgba(255,255,255,0.05);
+  background:rgba(1,3,8,0.75);
+  backdrop-filter:blur(10px);
+  transition:all 0.22s cubic-bezier(.4,0,.2,1);
+  min-width:165px;
+}
+.leg-item:hover, .leg-item.active {
+  border-color:var(--lc);
+  background:rgba(1,3,8,0.92);
+  box-shadow:0 0 18px rgba(0,0,0,0.5), inset 0 0 12px rgba(255,255,255,0.02), 0 0 0 1px var(--lc) inset;
+  transform:translateX(5px);
+}
+.leg-dot { width:9px; height:9px; border-radius:50%; background:var(--lc); box-shadow:0 0 8px var(--lc), 0 0 16px var(--lc); flex-shrink:0; }
+.leg-name { font-size:12px; font-weight:600; letter-spacing:0.1em; color:var(--lc); text-shadow:0 0 10px var(--lc); }
+.leg-sub { font-family:'Syne Mono', monospace; font-size:9px; color:rgba(180,200,255,0.4); margin-top:2px; }
+.leg-item.dimmed { opacity:0.3; }
+
+/* ── INFO PANEL ── */
+#info-panel {
+  position:fixed; right:24px; top:50%;
+  transform:translateY(-50%) translateX(25px);
+  z-index:50; width:295px;
+  background:rgba(1,3,12,0.95);
+  border:1px solid rgba(0,255,200,0.12);
+  border-radius:18px; padding:26px;
+  backdrop-filter:blur(24px);
+  box-shadow:0 0 80px rgba(0,0,0,0.8), 0 0 30px rgba(0,255,180,0.04);
+  opacity:0; pointer-events:none;
+  transition:opacity 0.3s, transform 0.35s cubic-bezier(.4,0,.2,1);
+}
+#info-panel.show {
+  opacity:1; pointer-events:auto;
+  transform:translateY(-50%) translateX(0);
+}
+.p-chip {
+  font-family:'Syne Mono', monospace; font-size:9px;
+  letter-spacing:0.3em; text-transform:uppercase;
+  padding:4px 10px; border-radius:20px; display:inline-block;
+  margin-bottom:12px;
+  border:1px solid currentColor;
+  background:rgba(255,255,255,0.03);
+}
+.p-name {
+  font-size:26px; font-weight:800; letter-spacing:0.04em;
+  text-transform:uppercase; line-height:1; margin-bottom:5px;
+}
+.p-latin {
+  font-family:'EB Garamond', serif; font-style:italic;
+  font-size:13px; color:rgba(180,210,255,0.5); margin-bottom:18px;
+}
+.p-rule { height:1px; opacity:0.25; margin-bottom:18px;
+  background:linear-gradient(to right, currentColor, transparent); }
+.p-desc {
+  font-family:'EB Garamond', serif; font-size:14px;
+  line-height:1.85; color:rgba(210,230,255,0.8); margin-bottom:20px;
+}
+.p-stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:18px; }
+.sbox {
+  background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.06);
+  border-radius:10px; padding:10px 12px;
+}
+.sval { font-family:'Syne Mono', monospace; font-size:14px; font-weight:500; }
+.skey { font-size:9px; color:rgba(180,200,255,0.4); letter-spacing:0.15em; text-transform:uppercase; margin-top:3px; }
+.p-fun-title { font-size:9px; letter-spacing:0.25em; text-transform:uppercase; color:rgba(180,200,255,0.35); margin-bottom:8px; }
+.p-fun { font-family:'EB Garamond', serif; font-style:italic; font-size:13px; color:rgba(180,220,255,0.65); line-height:1.6; }
+.close-x {
+  position:absolute; top:14px; right:14px;
+  width:26px; height:26px; border-radius:50%;
+  background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.1);
+  color:rgba(180,200,255,0.5); cursor:pointer; font-size:12px;
+  display:flex; align-items:center; justify-content:center;
+  transition:all 0.2s;
+}
+.close-x:hover { background:rgba(0,255,180,0.12); color:#00ffcc; }
+
+/* ── BOTTOM CONTROLS ── */
+#controls {
+  position:fixed; bottom:24px; left:50%; transform:translateX(-50%);
+  z-index:50; display:flex; align-items:center; gap:16px;
+  background:rgba(1,3,15,0.85); border:1px solid rgba(0,255,200,0.12);
+  padding:13px 24px; border-radius:50px; backdrop-filter:blur(14px);
+  box-shadow:0 0 40px rgba(0,0,0,0.6), 0 0 20px rgba(0,255,180,0.04);
+}
+.c-label { font-family:'Syne Mono', monospace; font-size:9px; letter-spacing:0.22em; color:rgba(0,255,200,0.4); text-transform:uppercase; }
+#fire-btn {
+  background:none; border:1px solid rgba(0,255,180,0.3);
+  color:#00ffcc; font-family:'Syne', sans-serif; font-weight:700;
+  font-size:11px; letter-spacing:0.2em; text-transform:uppercase;
+  padding:7px 18px; border-radius:20px; cursor:pointer; transition:all 0.2s;
+}
+#fire-btn:hover { background:rgba(0,255,180,0.1); box-shadow:0 0 20px rgba(0,255,180,0.2); }
+#auto-btn {
+  background:none; border:1px solid rgba(124,58,237,0.35);
+  color:#a78bfa; font-family:'Syne', sans-serif; font-weight:700;
+  font-size:11px; letter-spacing:0.2em; text-transform:uppercase;
+  padding:7px 18px; border-radius:20px; cursor:pointer; transition:all 0.2s;
+}
+#auto-btn:hover, #auto-btn.active { background:rgba(124,58,237,0.12); box-shadow:0 0 20px rgba(124,58,237,0.25); border-color:#a78bfa; }
+#speed-range { -webkit-appearance:none; appearance:none; width:100px; height:2px; outline:none;
+  background:linear-gradient(to right, #00ffcc, #f472b6); border-radius:2px; cursor:pointer; }
+#speed-range::-webkit-slider-thumb { -webkit-appearance:none; width:12px; height:12px; border-radius:50%;
+  background:#fff; box-shadow:0 0 8px #00ffcc; cursor:pointer; }
+#spd-val { font-family:'Syne Mono', monospace; font-size:11px; color:#00ffcc; text-shadow:0 0 8px #00ffcc; min-width:28px; }
+
+/* ── TOOLTIP ── */
+#tip {
+  position:fixed; z-index:200;
+  background:rgba(1,3,15,0.94); border:1px solid rgba(0,255,200,0.2);
+  border-radius:8px; padding:6px 13px;
+  font-family:'Syne Mono', monospace; font-size:10px; letter-spacing:0.15em;
+  pointer-events:none; opacity:0; transition:opacity 0.15s;
+  backdrop-filter:blur(8px); white-space:nowrap;
+}
+#tip.show { opacity:1; }
+
+/* ── FLOATING LABELS ── */
+.float-label {
+  position:fixed; z-index:30; pointer-events:none;
+  font-family:'Syne Mono', monospace; font-size:9px;
+  letter-spacing:0.18em; text-transform:uppercase;
+  opacity:0.55; white-space:nowrap;
+  text-shadow:0 0 8px currentColor;
+  transition:opacity 0.3s;
+}
+
+/* Pulse rings around soma */
+@keyframes somaRing {
+  0% { transform:translate(-50%,-50%) scale(1); opacity:0.6; }
+  100% { transform:translate(-50%,-50%) scale(2.5); opacity:0; }
+}
+.soma-ring {
+  position:fixed; border-radius:50%;
+  border:1px solid rgba(0,255,200,0.4);
+  pointer-events:none; z-index:3;
+  animation:somaRing 2s ease-out forwards;
+}
+</style>
+</head>
+<body>
+
+<canvas id="bg-canvas"></canvas>
+<canvas id="neuron-canvas"></canvas>
+<canvas id="particle-canvas"></canvas>
+
+<!-- HUD -->
+<div id="hud">
+  <div>
+    <div class="hud-brand">Synapse</div>
+    <div class="hud-sub">Interactive Neuron Atlas · Click to explore · Fire to ignite</div>
+  </div>
+  <div class="hud-metrics">
+    <div class="metric firing"><div class="metric-val" id="m-fire">0</div><div class="metric-key">Impulses fired</div></div>
+    <div class="metric speed"><div class="metric-val" id="m-speed">70 m/s</div><div class="metric-key">Signal speed</div></div>
+    <div class="metric network"><div class="metric-val" id="m-net">1</div><div class="metric-key">Neurons active</div></div>
+  </div>
+</div>
+
+<!-- Legend -->
+<div id="legend">
+  <div class="leg-item" data-part="soma" style="--lc:#00ffcc">
+    <div class="leg-dot"></div>
+    <div><div class="leg-name">Soma</div><div class="leg-sub">Cell body · control center</div></div>
+  </div>
+  <div class="leg-item" data-part="dendrite" style="--lc:#00e5ff">
+    <div class="leg-dot"></div>
+    <div><div class="leg-name">Dendrites</div><div class="leg-sub">Signal receivers</div></div>
+  </div>
+  <div class="leg-item" data-part="axon" style="--lc:#7c3aed">
+    <div class="leg-dot"></div>
+    <div><div class="leg-name">Axon</div><div class="leg-sub">Signal highway</div></div>
+  </div>
+  <div class="leg-item" data-part="myelin" style="--lc:#a78bfa">
+    <div class="leg-dot"></div>
+    <div><div class="leg-name">Myelin Sheath</div><div class="leg-sub">Insulating wrapper</div></div>
+  </div>
+  <div class="leg-item" data-part="node" style="--lc:#c4b5fd">
+    <div class="leg-dot"></div>
+    <div><div class="leg-name">Nodes of Ranvier</div><div class="leg-sub">Signal boosters</div></div>
+  </div>
+  <div class="leg-item" data-part="terminal" style="--lc:#f472b6">
+    <div class="leg-dot"></div>
+    <div><div class="leg-name">Axon Terminals</div><div class="leg-sub">Synaptic end-bulbs</div></div>
+  </div>
+  <div class="leg-item" data-part="synapse" style="--lc:#fbbf24">
+    <div class="leg-dot"></div>
+    <div><div class="leg-name">Synapse</div><div class="leg-sub">Chemical junction</div></div>
+  </div>
+</div>
+
+<!-- Info Panel -->
+<div id="info-panel">
+  <button class="close-x" id="close-x">✕</button>
+  <div class="p-chip" id="p-chip"></div>
+  <div class="p-name" id="p-name"></div>
+  <div class="p-latin" id="p-latin"></div>
+  <div class="p-rule" id="p-rule"></div>
+  <div class="p-desc" id="p-desc"></div>
+  <div class="p-stats" id="p-stats"></div>
+  <div class="p-fun-title">Did You Know?</div>
+  <div class="p-fun" id="p-fun"></div>
+</div>
+
+<!-- Controls -->
+<div id="controls">
+  <button id="fire-btn">⚡ Fire Impulse</button>
+  <button id="auto-btn">⟳ Auto-fire</button>
+  <span class="c-label">Speed</span>
+  <input type="range" id="speed-range" min="0.3" max="3" step="0.1" value="1">
+  <span id="spd-val">1.0×</span>
+</div>
+
+<!-- Tooltip -->
+<div id="tip"></div>
+
+<script>
+// ── PART DATA ──────────────────────────────────────────────────
+const partInfo = {
+  soma: {
+    name:'Soma', latin:'Corpus cellulae', chip:'CELL BODY',
+    color:'#00ffcc',
+    desc:'The soma is the neuron\'s metabolic hub — a spherical cell body containing the nucleus where DNA is housed and proteins are synthesized. Every signal received by the dendrites converges here, where the cell integrates all incoming inputs. If the cumulative input exceeds a threshold of roughly −55 mV (the action potential threshold), the soma triggers a firing event that shoots an electrical impulse down the axon.',
+    stats:[
+      {v:'10–100 μm', k:'Diameter'},
+      {v:'−70 mV', k:'Resting Potential'},
+      {v:'−55 mV', k:'Fire Threshold'},
+      {v:'~20%', k:'Brain Energy Use'},
+    ],
+    fun:'A single neuron can receive input from up to 200,000 other neurons simultaneously through its dendrites.'
+  },
+  dendrite: {
+    name:'Dendrites', latin:'Dendritum', chip:'SIGNAL RECEIVERS',
+    color:'#00e5ff',
+    desc:'Dendrites are the tree-like extensions radiating from the soma, dramatically increasing the neuron\'s surface area for receiving signals. Each branch tip hosts thousands of tiny protrusions called dendritic spines — the actual sites where synaptic connections form. When a neighboring neuron fires, neurotransmitters bind to receptors on the dendritic spine, generating a small electrical change that travels toward the soma.',
+    stats:[
+      {v:'1–400 μm', k:'Length'},
+      {v:'~10,000', k:'Spines per neuron'},
+      {v:'Up to 20', k:'Branches'},
+      {v:'0.5–2 μm', k:'Spine diameter'},
+    ],
+    fun:'Dendritic spines can change shape within minutes in response to learning — this structural plasticity is believed to be the physical basis of memory.'
+  },
+  axon: {
+    name:'Axon', latin:'Axon (neuritis)', chip:'SIGNAL HIGHWAY',
+    color:'#7c3aed',
+    desc:'The axon is a long, slender projection that carries the electrical action potential away from the soma toward other neurons, muscles, or glands. Unlike dendrites which receive many small signals, each neuron has exactly one axon — but it can branch into thousands of axon collaterals at the far end. The axon\'s interior (axoplasm) is packed with microtubules that transport proteins and vesicles up to a meter away from the soma.',
+    stats:[
+      {v:'1mm – 1m', k:'Length range'},
+      {v:'1–20 μm', k:'Diameter'},
+      {v:'70–120 m/s', k:'Signal speed (myelinated)'},
+      {v:'0.5–2 m/s', k:'Speed (unmyelinated)'},
+    ],
+    fun:'The longest axon in the human body runs from the spinal cord to the big toe — over a meter long — and belongs to a single cell.'
+  },
+  myelin: {
+    name:'Myelin Sheath', latin:'Vagina myelini', chip:'INSULATING WRAPPER',
+    color:'#a78bfa',
+    desc:'The myelin sheath is a fatty insulating layer wrapped around the axon by specialized glial cells — Schwann cells in the peripheral nervous system and oligodendrocytes in the brain. By insulating most of the axon, myelin forces the electrical signal to "jump" between exposed gaps (Nodes of Ranvier) in a process called saltatory conduction, increasing signal speed up to 100-fold compared to unmyelinated fibers. Myelin gives white matter its characteristic color.',
+    stats:[
+      {v:'80% lipid', k:'Composition'},
+      {v:'100× faster', k:'Speed increase'},
+      {v:'2–3 mm', k:'Segment length'},
+      {v:'MS disease', k:'Attacks this'},
+    ],
+    fun:'Multiple Sclerosis is caused by the immune system mistakenly destroying myelin, disrupting nerve signal transmission throughout the body.'
+  },
+  node: {
+    name:'Nodes of Ranvier', latin:'Nodi neurofibrae', chip:'SIGNAL BOOSTERS',
+    color:'#c4b5fd',
+    desc:'Nodes of Ranvier are tiny unmyelinated gaps in the myelin sheath, spaced approximately 1–2 mm apart along the axon. Rather than travelling continuously — which would weaken over distance — the action potential regenerates at full strength at each node. This saltatory (jumping) conduction makes signal transmission both faster and more energy-efficient, as ion channels only need to open at the nodes rather than along the entire axon length.',
+    stats:[
+      {v:'1–2 μm', k:'Node width'},
+      {v:'1–2 mm', k:'Spacing'},
+      {v:'Full strength', k:'Signal at each node'},
+      {v:'Na⁺ / K⁺', k:'Ion channels'},
+    ],
+    fun:'The word "saltatory" comes from the Latin "saltare" — to jump or dance — perfectly describing how electrical signals leap between nodes.'
+  },
+  terminal: {
+    name:'Axon Terminals', latin:'Terminationes axonis', chip:'SYNAPTIC END-BULBS',
+    color:'#f472b6',
+    desc:'Axon terminals (synaptic boutons) are the bulb-shaped endings of axon branches where chemical communication occurs. They are densely packed with synaptic vesicles — tiny membrane sacs containing neurotransmitters. When an action potential arrives, voltage-gated calcium channels open, calcium floods in, and vesicles fuse with the cell membrane, spilling neurotransmitters into the synaptic cleft to activate the next neuron. Each terminal can release up to 5,000 vesicles per second during intense activity.',
+    stats:[
+      {v:'1–2 μm', k:'Bouton diameter'},
+      {v:'~500,000', k:'Vesicles ready'},
+      {v:'5,000/sec', k:'Max release rate'},
+      {v:'Ca²⁺ trigger', k:'Release signal'},
+    ],
+    fun:'A single neuron can have over 10,000 axon terminals, forming connections with thousands of other neurons simultaneously.'
+  },
+  synapse: {
+    name:'Synapse', latin:'Synapsis', chip:'CHEMICAL JUNCTION',
+    color:'#fbbf24',
+    desc:'The synapse is the microscopic gap between two neurons — typically 20–40 nanometres wide — where chemical signals cross. The "sending" side (presynaptic terminal) releases neurotransmitters into this cleft; the "receiving" side (postsynaptic membrane) has receptor proteins that bind these molecules, converting them back into electrical signals. The strength of a synapse can be increased (long-term potentiation) or decreased (long-term depression) based on activity patterns — this synaptic plasticity is the cellular basis of learning and memory.',
+    stats:[
+      {v:'20–40 nm', k:'Cleft width'},
+      {v:'~100 types', k:'Neurotransmitters'},
+      {v:'< 1 ms', k:'Transmission time'},
+      {v:'10¹⁵ synapses', k:'In human brain'},
+    ],
+    fun:'If every synapse in your brain were a star, you\'d have 100,000 times more synapses than stars in the Milky Way galaxy.'
+  },
+};
+
+// ── CANVAS SETUP ───────────────────────────────────────────────
+const bgC = document.getElementById('bg-canvas');
+const bgX = bgC.getContext('2d');
+const nC = document.getElementById('neuron-canvas');
+const nX = nC.getContext('2d');
+const pC = document.getElementById('particle-canvas');
+const pX = pC.getContext('2d');
+
+let W, H, cx, cy;
+function resize() {
+  W = bgC.width = nC.width = pC.width = window.innerWidth;
+  H = bgC.height = nC.height = pC.height = window.innerHeight;
+  cx = W/2; cy = H/2;
+  buildNeuron();
+}
+window.addEventListener('resize', resize);
+
+// ── NEURON GEOMETRY ────────────────────────────────────────────
+let neuron = {};
+let hitZones = []; // {part, x, y, r or path}
+let impulses = []; // active electrical pulses
+let bgParticles = [];
+let floatLabels = [];
+let fireCount = 0;
+let autoFire = false;
+let autoTimer = null;
+let animSpeed = 1;
+
+function buildNeuron() {
+  hitZones = [];
+  // Clear old labels
+  document.querySelectorAll('.float-label').forEach(e => e.remove());
+  floatLabels = [];
+
+  const ox = cx - 60, oy = cy + 20;
+
+  // ── SOMA ──
+  neuron.soma = { x: ox, y: oy, r: 38 };
+
+  // ── DENDRITES (fan out upper-left) ──
+  neuron.dendrites = [
+    // Main branches from soma
+    { pts: [[ox,oy],[ox-90,oy-70],[ox-160,oy-120],[ox-220,oy-100]], w:[5,4,3,2] },
+    { pts: [[ox,oy],[ox-70,oy-100],[ox-120,oy-170],[ox-180,oy-200]], w:[5,4,3,2] },
+    { pts: [[ox,oy],[ox-30,oy-110],[ox-50,oy-190],[ox-80,oy-250]], w:[5,4,3,2] },
+    { pts: [[ox,oy],[ox+40,oy-100],[ox+60,oy-175],[ox+40,oy-240]], w:[5,4,3,2] },
+    { pts: [[ox,oy],[ox-110,oy-30],[ox-200,oy-50],[ox-270,oy-20]], w:[5,4,3,2] },
+    // Sub-branches
+    { pts: [[ox-160,oy-120],[ox-220,oy-160],[ox-260,oy-175]], w:[2.5,2,1.5] },
+    { pts: [[ox-120,oy-170],[ox-160,oy-210],[ox-190,oy-240]], w:[2.5,2,1.5] },
+    { pts: [[ox-50,oy-190],[ox-20,oy-240],[ox,oy-270]], w:[2.5,2,1.5] },
+    { pts: [[ox+60,oy-175],[ox+90,oy-225],[ox+75,oy-265]], w:[2.5,2,1.5] },
+  ];
+
+  // ── AXON HILLOCK → main axon ──
+  const ax0 = ox + 50, ay0 = oy + 10;
+  neuron.axonPts = [
+    [ox,oy],
+    [ax0, ay0],
+    [ax0+80, ay0+60],
+    [ax0+160, ay0+110],
+    [ax0+240, ay0+140],
+    [ax0+320, ay0+150],
+    [ax0+400, ay0+140],
+    [ax0+460, ay0+120],
+  ];
+
+  // ── MYELIN SEGMENTS ── (segments along axon, skip first)
+  neuron.myelinSegs = [
+    { t0:0.18, t1:0.35 },
+    { t0:0.38, t1:0.55 },
+    { t0:0.58, t1:0.73 },
+    { t0:0.76, t1:0.88 },
+  ];
+
+  // ── NODES OF RANVIER ── (gaps between myelin)
+  neuron.nodeTs = [0.165, 0.365, 0.565, 0.755, 0.89];
+
+  // ── AXON TERMINALS ──
+  const axEnd = getAxonPt(1);
+  neuron.terminals = [
+    { cx: axEnd.x + 40, cy: axEnd.y - 50, r: 10 },
+    { cx: axEnd.x + 55, cy: axEnd.y - 10, r: 12 },
+    { cx: axEnd.x + 45, cy: axEnd.y + 35, r: 9 },
+    { cx: axEnd.x + 20, cy: axEnd.y + 60, r: 8 },
+    { cx: axEnd.x - 10, cy: axEnd.y + 70, r: 9 },
+  ];
+
+  // ── SYNAPSES ── (small discs beyond terminals)
+  neuron.synapses = neuron.terminals.map((t, i) => ({
+    cx: t.cx + 35 + (i%2)*8,
+    cy: t.cy + (i - 2)*18,
+    r: 6, angle: i * 0.8
+  }));
+
+  // ── BUILD HIT ZONES ──
+  // Soma
+  hitZones.push({ part:'soma', x:neuron.soma.x, y:neuron.soma.y, r:neuron.soma.r+8, shape:'circle' });
+
+  // Axon rect hit zone (approx)
+  hitZones.push({ part:'axon', shape:'axon' });
+
+  // Myelin
+  neuron.myelinSegs.forEach((seg, i) => {
+    const p0 = getAxonPt(seg.t0), p1 = getAxonPt((seg.t0+seg.t1)/2), p2 = getAxonPt(seg.t1);
+    hitZones.push({ part:'myelin', shape:'axonSeg', t0:seg.t0, t1:seg.t1 });
+  });
+
+  // Nodes
+  neuron.nodeTs.forEach(t => {
+    const p = getAxonPt(t);
+    hitZones.push({ part:'node', x:p.x, y:p.y, r:12, shape:'circle' });
+  });
+
+  // Terminals
+  neuron.terminals.forEach(t => {
+    hitZones.push({ part:'terminal', x:t.cx, y:t.cy, r:t.r+8, shape:'circle' });
+  });
+
+  // Synapses
+  neuron.synapses.forEach(s => {
+    hitZones.push({ part:'synapse', x:s.cx, y:s.cy, r:s.r+10, shape:'circle' });
+  });
+
+  // Dendrites (approx bounding)
+  neuron.dendrites.forEach(d => {
+    const last = d.pts[d.pts.length-1];
+    hitZones.push({ part:'dendrite', x:last[0], y:last[1], r:20, shape:'circle' });
+  });
+  // Also soma region for dendrites
+  hitZones.push({ part:'dendrite', x:ox-90, y:oy-70, r:60, shape:'circle' });
+
+  // ── FLOATING LABELS ──
+  addLabel('SOMA', ox+48, oy-15, '#00ffcc');
+  addLabel('DENDRITES', ox-145, oy-185, '#00e5ff');
+  addLabel('AXON HILLOCK', ox+55, oy-18, '#a78bfa');
+  addLabel('MYELIN SHEATH', getAxonPt(0.46).x - 10, getAxonPt(0.46).y - 28, '#a78bfa');
+  addLabel('NODE', getAxonPt(0.365).x, getAxonPt(0.365).y - 22, '#c4b5fd');
+  const te = neuron.terminals[1];
+  addLabel('TERMINALS', te.cx + 20, te.cy - 20, '#f472b6');
+  const sy = neuron.synapses[2];
+  addLabel('SYNAPSE', sy.cx + 18, sy.cy - 12, '#fbbf24');
+
+  // Background particles (floating neurotransmitters)
+  bgParticles = Array.from({length:80}, () => ({
+    x: Math.random()*W, y: Math.random()*H,
+    vx: (Math.random()-0.5)*0.3, vy: (Math.random()-0.5)*0.3,
+    r: Math.random()*2+0.5, a: Math.random(),
+    da: (Math.random()-0.5)*0.008,
+    c: ['#00ffcc','#00e5ff','#7c3aed','#f472b6','#fbbf24'][Math.floor(Math.random()*5)]
+  }));
+}
+
+function addLabel(text, x, y, color) {
+  const el = document.createElement('div');
+  el.className = 'float-label';
+  el.textContent = text;
+  el.style.cssText = `left:${x}px;top:${y}px;color:${color};`;
+  document.body.appendChild(el);
+  floatLabels.push({ el, baseX:x, baseY:y });
+}
+
+// ── CUBIC BEZIER ALONG AXON ────────────────────────────────────
+function getAxonPt(t) {
+  const pts = neuron.axonPts;
+  if (!pts) return {x:0,y:0};
+  const n = pts.length - 1;
+  const seg = Math.min(Math.floor(t * n), n-1);
+  const lt = (t * n) - seg;
+  const p0 = pts[seg], p1 = pts[Math.min(seg+1, n)];
+  return { x: p0[0]+(p1[0]-p0[0])*lt, y: p0[1]+(p1[1]-p0[1])*lt };
+}
+
+// ── DRAW ───────────────────────────────────────────────────────
+function draw() {
+  nX.clearRect(0,0,W,H);
+
+  // ── Draw background network (faint ghost neurons) ──
+  drawGhostNetwork();
+
+  // ── Dendrites ──
+  neuron.dendrites?.forEach(d => {
+    nX.beginPath();
+    nX.moveTo(d.pts[0][0], d.pts[0][1]);
+    for(let i=1;i<d.pts.length;i++) nX.lineTo(d.pts[i][0], d.pts[i][1]);
+    const hiD = activeP === 'dendrite';
+    nX.strokeStyle = hiD ? '#00e5ff' : 'rgba(0,229,255,0.55)';
+    nX.lineWidth = d.w[0];
+    nX.shadowBlur = hiD ? 18 : 8;
+    nX.shadowColor = '#00e5ff';
+    nX.lineCap = 'round'; nX.lineJoin='round';
+    nX.stroke();
+    // Dendritic spines (tiny tick marks)
+    if(!hiD) return;
+    for(let i=1;i<d.pts.length;i++) {
+      const p = d.pts[i];
+      nX.beginPath(); nX.arc(p[0],p[1],3,0,Math.PI*2);
+      nX.fillStyle='rgba(0,229,255,0.7)'; nX.shadowBlur=10; nX.fill();
+    }
+  });
+
+  // ── Main Axon (base) ──
+  nX.beginPath();
+  const pts = neuron.axonPts || [];
+  if(pts.length) {
+    nX.moveTo(pts[0][0],pts[0][1]);
+    for(let i=1;i<pts.length;i++) nX.lineTo(pts[i][0],pts[i][1]);
+  }
+  const hiA = activeP==='axon';
+  nX.strokeStyle = hiA ? '#9d6fff' : 'rgba(124,58,237,0.7)';
+  nX.lineWidth = 6; nX.shadowBlur = hiA ? 22 : 10;
+  nX.shadowColor = '#7c3aed'; nX.lineCap='round'; nX.lineJoin='round';
+  nX.stroke();
+
+  // ── Myelin segments ──
+  neuron.myelinSegs?.forEach(seg => {
+    const steps = 20;
+    const hiM = activeP==='myelin';
+    for(let i=0;i<steps;i++) {
+      const ta = seg.t0 + (seg.t1-seg.t0)*(i/steps);
+      const tb = seg.t0 + (seg.t1-seg.t0)*((i+1)/steps);
+      const pa = getAxonPt(ta), pb = getAxonPt(tb);
+      nX.beginPath(); nX.moveTo(pa.x,pa.y); nX.lineTo(pb.x,pb.y);
+      nX.strokeStyle = hiM ? '#c4b5fd' : `rgba(167,139,250,${0.55+0.1*Math.sin(Date.now()/1000+i)})`;
+      nX.lineWidth = 14; nX.shadowBlur = hiM ? 20 : 8; nX.shadowColor='#a78bfa';
+      nX.stroke();
+    }
+    // Myelin cap ends
+    const pe0 = getAxonPt(seg.t0), pe1 = getAxonPt(seg.t1);
+    [pe0,pe1].forEach(p => {
+      nX.beginPath(); nX.arc(p.x,p.y,7,0,Math.PI*2);
+      nX.fillStyle='rgba(167,139,250,0.4)'; nX.shadowBlur=12; nX.shadowColor='#a78bfa'; nX.fill();
+    });
+  });
+
+  // ── Re-draw axon center on top of myelin ──
+  nX.beginPath();
+  if(pts.length) { nX.moveTo(pts[0][0],pts[0][1]); for(let i=1;i<pts.length;i++) nX.lineTo(pts[i][0],pts[i][1]); }
+  nX.strokeStyle='rgba(124,58,237,0.6)'; nX.lineWidth=3; nX.shadowBlur=8; nX.shadowColor='#7c3aed'; nX.stroke();
+
+  // ── Nodes of Ranvier ──
+  neuron.nodeTs?.forEach(t => {
+    const p = getAxonPt(t);
+    const hiN = activeP==='node';
+    nX.beginPath(); nX.arc(p.x,p.y,5,0,Math.PI*2);
+    nX.fillStyle = hiN ? '#c4b5fd' : 'rgba(196,181,253,0.8)';
+    nX.shadowBlur = hiN ? 20 : 10; nX.shadowColor='#c4b5fd'; nX.fill();
+    // Ring
+    nX.beginPath(); nX.arc(p.x,p.y,9,0,Math.PI*2);
+    nX.strokeStyle='rgba(196,181,253,0.25)'; nX.lineWidth=2; nX.shadowBlur=6; nX.stroke();
+  });
+
+  // ── Soma ──
+  if(neuron.soma) {
+    const {x,y,r} = neuron.soma;
+    const hiS = activeP==='soma';
+    // Glow rings
+    for(let i=3;i>0;i--) {
+      nX.beginPath(); nX.arc(x,y,r+i*12,0,Math.PI*2);
+      nX.strokeStyle=`rgba(0,255,200,${0.04*i})`; nX.lineWidth=2*i; nX.shadowBlur=0; nX.stroke();
+    }
+    // Main body
+    const grd = nX.createRadialGradient(x-12,y-12,3,x,y,r);
+    grd.addColorStop(0,'rgba(120,255,230,0.95)');
+    grd.addColorStop(0.4,'rgba(0,220,180,0.85)');
+    grd.addColorStop(0.75,'rgba(0,140,120,0.7)');
+    grd.addColorStop(1,'rgba(0,60,50,0.5)');
+    nX.beginPath(); nX.arc(x,y,r,0,Math.PI*2);
+    nX.fillStyle=grd; nX.shadowBlur=hiS?40:22; nX.shadowColor='#00ffcc'; nX.fill();
+    // Nucleus
+    nX.beginPath(); nX.arc(x,y,r*0.45,0,Math.PI*2);
+    nX.fillStyle='rgba(0,255,200,0.25)'; nX.shadowBlur=10; nX.fill();
+    // Nucleolus
+    nX.beginPath(); nX.arc(x-4,y-3,r*0.18,0,Math.PI*2);
+    nX.fillStyle='rgba(0,255,200,0.5)'; nX.shadowBlur=8; nX.fill();
+  }
+
+  // ── Axon Terminals ──
+  neuron.terminals?.forEach(t => {
+    const hiT = activeP==='terminal';
+    const grd = nX.createRadialGradient(t.cx-3,t.cy-3,1,t.cx,t.cy,t.r);
+    grd.addColorStop(0,'rgba(255,180,220,0.9)');
+    grd.addColorStop(0.5,'rgba(244,114,182,0.75)');
+    grd.addColorStop(1,'rgba(180,30,100,0.5)');
+    nX.beginPath(); nX.arc(t.cx,t.cy,t.r,0,Math.PI*2);
+    nX.fillStyle=grd; nX.shadowBlur=hiT?25:12; nX.shadowColor='#f472b6'; nX.fill();
+    // Vesicles inside
+    for(let i=0;i<4;i++) {
+      const vx = t.cx + (Math.cos(Date.now()/1200+i*1.6)*3);
+      const vy = t.cy + (Math.sin(Date.now()/1200+i*1.6)*3);
+      nX.beginPath(); nX.arc(vx,vy,1.5,0,Math.PI*2);
+      nX.fillStyle='rgba(255,200,230,0.7)'; nX.shadowBlur=4; nX.fill();
+    }
+    // Connect to synapse
+    const s = neuron.synapses?.[neuron.terminals.indexOf(t)];
+    if(s) {
+      nX.beginPath(); nX.moveTo(t.cx,t.cy); nX.lineTo(s.cx,s.cy);
+      nX.strokeStyle='rgba(251,191,36,0.2)'; nX.lineWidth=2; nX.shadowBlur=0; nX.stroke();
+    }
+  });
+
+  // ── Synapses ──
+  neuron.synapses?.forEach(s => {
+    const hiSy = activeP==='synapse';
+    const t = Date.now()/1000;
+    const pulse = 0.7 + 0.3*Math.sin(t*2 + s.angle);
+    // Cleft gap
+    nX.beginPath(); nX.arc(s.cx,s.cy,s.r+4,0,Math.PI*2);
+    nX.strokeStyle=`rgba(251,191,36,${0.15*pulse})`; nX.lineWidth=3; nX.shadowBlur=0; nX.stroke();
+    // Post-synaptic disc
+    nX.beginPath(); nX.arc(s.cx,s.cy,s.r,0,Math.PI*2);
+    nX.fillStyle=`rgba(251,191,36,${0.6*pulse})`; nX.shadowBlur=hiSy?20:10; nX.shadowColor='#fbbf24'; nX.fill();
+    // Neurotransmitter dots floating in cleft
+    for(let i=0;i<3;i++) {
+      const ang = t*1.5 + i*2.1 + s.angle;
+      const dx = Math.cos(ang)*8, dy = Math.sin(ang)*4;
+      nX.beginPath(); nX.arc(s.cx+dx, s.cy+dy, 1.8, 0, Math.PI*2);
+      nX.fillStyle='rgba(251,191,36,0.7)'; nX.shadowBlur=5; nX.shadowColor='#fbbf24'; nX.fill();
+    }
+  });
+
+  // ── Electrical Impulses ──
+  drawImpulses();
+
+  nX.shadowBlur = 0;
+}
+
+// Ghost network background
+function drawGhostNetwork() {
+  const ghosts = [
+    {sx: cx-300, sy: cy-180, ex: cx+220, ey: cy+160, c:'rgba(0,255,200,0.04)'},
+    {sx: cx+250, sy: cy-120, ex: cx-180, ey: cy+200, c:'rgba(124,58,237,0.04)'},
+    {sx: cx-100, sy: cy+220, ex: cx+300, ey: cy-100, c:'rgba(0,229,255,0.03)'},
+  ];
+  ghosts.forEach(g => {
+    nX.beginPath(); nX.moveTo(g.sx,g.sy); nX.lineTo(g.ex,g.ey);
+    nX.strokeStyle=g.c; nX.lineWidth=2; nX.shadowBlur=0; nX.stroke();
+    // Ghost soma
+    nX.beginPath(); nX.arc(g.sx,g.sy,20,0,Math.PI*2);
+    nX.strokeStyle=g.c; nX.lineWidth=1; nX.stroke();
+  });
+}
+
+// ── IMPULSE SYSTEM ─────────────────────────────────────────────
+function fireImpulse() {
+  impulses.push({ t: 0, speed: 0.0012 * animSpeed, trail: [] });
+  fireCount++;
+  document.getElementById('m-fire').textContent = fireCount;
+
+  // Pulse ring from soma
+  if(neuron.soma) {
+    const r = document.createElement('div');
+    r.className = 'soma-ring';
+    r.style.cssText = `width:80px;height:80px;left:${neuron.soma.x}px;top:${neuron.soma.y}px;`;
+    document.body.appendChild(r);
+    setTimeout(() => r.remove(), 2100);
+  }
+}
+
+function drawImpulses() {
+  impulses = impulses.filter(imp => imp.t <= 1.02);
+  impulses.forEach(imp => {
+    imp.t += imp.speed;
+    const t = Math.min(imp.t, 1);
+    const p = getAxonPt(t);
+
+    // Trail
+    imp.trail.push({x:p.x, y:p.y, a:1});
+    if(imp.trail.length > 28) imp.trail.shift();
+
+    // Draw trail
+    imp.trail.forEach((tr, i) => {
+      const alpha = (i/imp.trail.length) * tr.a * 0.8;
+      const r = 3 + (i/imp.trail.length)*4;
+      nX.beginPath(); nX.arc(tr.x,tr.y,r,0,Math.PI*2);
+      // Color shifts through nodes (axon purple → node flash → continue)
+      const isNearNode = neuron.nodeTs?.some(nt => Math.abs(nt - t) < 0.04);
+      nX.fillStyle = isNearNode
+        ? `rgba(255,255,255,${alpha})`
+        : `rgba(180,120,255,${alpha})`;
+      nX.shadowBlur = 15; nX.shadowColor = isNearNode ? '#ffffff' : '#a78bfa';
+      nX.fill();
+    });
+
+    // Head glow
+    nX.beginPath(); nX.arc(p.x,p.y,7,0,Math.PI*2);
+    nX.fillStyle='rgba(255,255,255,0.95)'; nX.shadowBlur=25; nX.shadowColor='#ffffff'; nX.fill();
+    nX.beginPath(); nX.arc(p.x,p.y,3,0,Math.PI*2);
+    nX.fillStyle='#ffffff'; nX.fill();
+
+    // When arriving at terminal region
+    if(imp.t > 0.95) {
+      neuron.terminals?.forEach((term, i) => {
+        const a = (imp.t-0.95)/0.05;
+        nX.beginPath(); nX.arc(term.cx,term.cy,term.r*(1+a*0.5),0,Math.PI*2);
+        nX.fillStyle=`rgba(244,114,182,${0.4*a})`; nX.shadowBlur=20*a; nX.shadowColor='#f472b6'; nX.fill();
+      });
+    }
+  });
+}
+
+// ── BG PARTICLES ───────────────────────────────────────────────
+function drawBgParticles() {
+  pX.clearRect(0,0,W,H);
+  bgParticles.forEach(p => {
+    p.x += p.vx; p.y += p.vy;
+    p.a = Math.max(0.03, Math.min(0.7, p.a + p.da));
+    if(Math.random()<0.002) p.da *= -1;
+    if(p.x<0) p.x=W; if(p.x>W) p.x=0;
+    if(p.y<0) p.y=H; if(p.y>H) p.y=0;
+    pX.globalAlpha = p.a;
+    pX.fillStyle = p.c;
+    pX.shadowBlur = 6; pX.shadowColor = p.c;
+    pX.beginPath(); pX.arc(p.x,p.y,p.r,0,Math.PI*2); pX.fill();
+  });
+  pX.globalAlpha = 1; pX.shadowBlur = 0;
+}
+
+// ── MAIN LOOP ──────────────────────────────────────────────────
+function loop() {
+  requestAnimationFrame(loop);
+  draw();
+  drawBgParticles();
+
+  // Update network metric
+  document.getElementById('m-net').textContent = impulses.length + 1;
+  document.getElementById('m-speed').textContent = Math.round(70 + animSpeed*20) + ' m/s';
+}
+
+// ── INTERACTION ────────────────────────────────────────────────
+let activeP = null;
+const tip = document.getElementById('tip');
+const panel = document.getElementById('info-panel');
+
+nC.addEventListener('click', (e) => {
+  const {offsetX:mx, offsetY:my} = e;
+  let hit = null;
+  // Check hit zones (in reverse = top-most visual first)
+  for(let i=hitZones.length-1;i>=0;i--) {
+    const hz = hitZones[i];
+    if(hz.shape==='circle') {
+      const dx=mx-hz.x, dy=my-hz.y;
+      if(dx*dx+dy*dy <= hz.r*hz.r) { hit=hz.part; break; }
+    }
+  }
+  if(hit && hit===activeP) { clearSel(); return; }
+  if(hit) selectPart(hit);
+  else clearSel();
+});
+
+nC.addEventListener('mousemove', (e) => {
+  const {offsetX:mx, offsetY:my, clientX, clientY} = e;
+  let hit = null;
+  for(let i=hitZones.length-1;i>=0;i--) {
+    const hz = hitZones[i];
+    if(hz.shape==='circle') {
+      const dx=mx-hz.x, dy=my-hz.y;
+      if(dx*dx+dy*dy <= hz.r*hz.r) { hit=hz.part; break; }
+    }
+  }
+  if(hit) {
+    tip.textContent = partInfo[hit]?.name || hit;
+    tip.style.color = partInfo[hit]?.color || '#00ffcc';
+    tip.style.left = (clientX+16)+'px'; tip.style.top = (clientY-8)+'px';
+    tip.classList.add('show');
+    nC.style.cursor = 'pointer';
+  } else {
+    tip.classList.remove('show');
+    nC.style.cursor = 'crosshair';
+  }
+});
+nC.addEventListener('mouseleave', () => tip.classList.remove('show'));
+
+function selectPart(part) {
+  activeP = part;
+  const d = partInfo[part]; if(!d) return;
+
+  // Legend
+  document.querySelectorAll('.leg-item').forEach(li => {
+    li.classList.toggle('active', li.dataset.part===part);
+    li.classList.toggle('dimmed', li.dataset.part!==part);
+  });
+
+  // Panel
+  document.getElementById('p-chip').textContent = d.chip;
+  document.getElementById('p-chip').style.color = d.color;
+  document.getElementById('p-chip').style.borderColor = d.color + '55';
+  document.getElementById('p-name').textContent = d.name;
+  document.getElementById('p-name').style.color = d.color;
+  document.getElementById('p-name').style.textShadow = `0 0 24px ${d.color}`;
+  document.getElementById('p-latin').textContent = d.latin;
+  document.getElementById('p-rule').style.color = d.color;
+  document.getElementById('p-desc').textContent = d.desc;
+  document.getElementById('p-fun').textContent = d.fun;
+  document.getElementById('p-stats').innerHTML = d.stats.map(s=>
+    `<div class="sbox"><div class="sval" style="color:${d.color};text-shadow:0 0 10px ${d.color}">${s.v}</div><div class="skey">${s.k}</div></div>`
+  ).join('');
+  panel.classList.add('show');
+}
+
+function clearSel() {
+  activeP = null;
+  document.querySelectorAll('.leg-item').forEach(li => li.classList.remove('active','dimmed'));
+  panel.classList.remove('show');
+}
+
+document.getElementById('close-x').addEventListener('click', clearSel);
+document.querySelectorAll('.leg-item').forEach(li => {
+  li.addEventListener('click', () => {
+    if(activeP===li.dataset.part) { clearSel(); return; }
+    selectPart(li.dataset.part);
+  });
+});
+
+// Controls
+document.getElementById('fire-btn').addEventListener('click', fireImpulse);
+
+document.getElementById('auto-btn').addEventListener('click', function() {
+  autoFire = !autoFire;
+  this.classList.toggle('active', autoFire);
+  this.textContent = autoFire ? '⟳ Auto ON' : '⟳ Auto-fire';
+  if(autoFire) {
+    const schedFire = () => {
+      if(!autoFire) return;
+      fireImpulse();
+      autoTimer = setTimeout(schedFire, (1200/animSpeed));
+    };
+    schedFire();
+  } else {
+    clearTimeout(autoTimer);
+  }
+});
+
+document.getElementById('speed-range').addEventListener('input', function() {
+  animSpeed = parseFloat(this.value);
+  document.getElementById('spd-val').textContent = animSpeed.toFixed(1)+'×';
+});
+
+// ── INIT ────────────────────────────────────────────────────────
+resize();
+loop();
+
+// First auto fire after short delay
+setTimeout(() => fireImpulse(), 800);
+setTimeout(() => fireImpulse(), 2200);
+</script>
+</body>
+</html>
